@@ -157,9 +157,10 @@ can produce version-only conflicts in package manifests and `bun.lock`; retain
 the new release versions and its dependency graph. Keep the Penryn runtime pin
 unless a replacement has passed real hardware checks.
 
-Run `bun run check`. The pinned compatibility runtime predates the
-`bun check --no-script` option used by upstream 2.3.0; lint passes on that
-runtime, while typechecking uses upstream's existing CI alternative:
+The pre-push hook runs lint and `typecheck:tsc`. The pinned compatibility
+runtime predates the `bun check --no-script` option used by upstream 2.3.0;
+lint passes on that runtime, while typechecking uses upstream's existing CI
+alternative:
 
 ```sh
 bun turbo typecheck:tsc --concurrency=3

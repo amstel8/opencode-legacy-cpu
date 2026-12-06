@@ -17,6 +17,8 @@ if (process.versions.bun !== expectedBunVersion) {
   console.warn(`Warning: Bun version ${process.versions.bun} differs from expected ${expectedBunVersion}`);
 }
 '
-# CI fails on warn-level anti-slop rules in changed GUI files, which `oxlint` in `bun run check` lets through
+# CI fails on warn-level anti-slop rules in changed GUI files, which `oxlint` lets through.
+# The Penryn Bun predates `bun check --no-script`, so typecheck with tsc.
 bun run lint:changed --committed
-bun run check
+bun run lint
+bun turbo typecheck:tsc --concurrency=3

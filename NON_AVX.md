@@ -1,6 +1,6 @@
-# OpenCode 2.3.0 for older Intel Macs
+# OpenCode 2.4.5 for older Intel Macs
 
-This fork starts at upstream tag `v2.3.0` (`a6b15d33da`). It keeps the upstream
+This fork starts at upstream tag `v2.4.5` (`891bb1ba27`). It keeps the upstream
 application and adds a build recipe for Intel Macs without AVX, including the
 Xeon X5690 and Core 2 Duo T9900 running macOS 12.
 
@@ -32,6 +32,32 @@ export BUN_BIN=/absolute/path/to/penryn-compatible/bun
 BUN_JSC_useJIT=0 "$BUN_BIN" install --frozen-lockfile --ignore-scripts
 sh script/build-non-avx.sh
 ```
+
+OpenCode 2.4.5 also embeds FFF 0.10.5. Its npm macOS binary requires macOS 13.
+Before compiling, build `fff-c` from `dmtrKovalenko/fff` commit
+`459ebcdbdba094843fe5339a1a7f7dae4ced2d82` using Rust and Zig 0.16.0:
+
+```sh
+export MACOSX_DEPLOYMENT_TARGET=12.0
+export RUSTFLAGS="-C target-cpu=penryn"
+export CFLAGS="-mmacosx-version-min=12.0 -march=core2"
+export CXXFLAGS="$CFLAGS"
+export ZLOB_ZIG_CPU=core2
+cargo build --locked --profile ci -p fff-c --no-default-features --features zlob
+```
+
+Keep `zig` on `PATH`. The `zlob` build invokes Zig with `-Dtarget=x86_64-macos`,
+whose default minimum is macOS 13. Set `ZIG` to a wrapper that replaces that
+argument with `-Dtarget=x86_64-macos.12.0` and forwards every other argument to
+the real Zig binary. Clean the `zlob` package before switching wrappers: its
+build script does not track the `ZIG` environment variable. Verify the resulting
+`libzlob.a` objects with `otool -l`, as well as the final dylib.
+
+Replace the installed
+`@ff-labs/fff-bin-darwin-x64/libfff_c.dylib` with `target/ci/libfff_c.dylib`
+before running the OpenCode build; replace the file atomically so other Bun
+cache hard links are not modified. The wrapper rejects a library requiring
+macOS 13 or later. Test an actual file search as well as startup.
 
 The script verifies the runtime checksum, embeds the source package version,
 uses isolated build configuration and data, and signs the executable ad hoc.
@@ -71,16 +97,16 @@ executable. Do not run v1 against a data directory migrated by v2.
 ## Compatibility changes
 
 - Bundle the actual Node `ws` package by absolute path so Bun does not replace
-  it with its older built-in shim. This preserves WebSocket server exports in 2.3.0.
+  it with its older built-in shim. This preserves WebSocket server exports in 2.4.5.
 - Select only the baseline target when `--single --baseline` is requested.
 - Allow Bun resolution errors that are not `Error` instances to reach the
   directory-plugin `index` fallback.
 - Serve authenticated `GET /api/status` as an alias of `/api/info` for older
   clients, preserving authentication.
-- Allow up to 30 seconds for location plugins to activate. On the T9900, a cold
-  start with the user's custom provider took about 16 seconds. The upstream
-  five-second wait returned HTTP 503 before the catalog was ready, and T3 did
-  not retry that response.
+The former 30-second location-plugin activation workaround is no longer applied:
+upstream 2.4.5 removed that endpoint gate and `Plugin.awaitActivation`.
+Do not reintroduce a wait around the new catalog architecture.
+
 
 ## T3 Code
 
@@ -125,8 +151,8 @@ the session coordinator or change T3's retention policy.
 
 ## Updating this fork
 
-Merge a specific upstream v2 release tag into `main`, then check the five
-compatibility patches listed above against that tag. Upstream release stamping
+Merge a specific upstream v2 release tag into `main`, then check the compatibility
+patches listed above against that tag. Upstream release stamping
 can produce version-only conflicts in package manifests and `bun.lock`; retain
 the new release versions and its dependency graph. Keep the Penryn runtime pin
 unless a replacement has passed real hardware checks.

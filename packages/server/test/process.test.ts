@@ -1,5 +1,6 @@
 import { expect } from "bun:test"
 import { Effect } from "effect"
+import { createConnection } from "node:net"
 import { HttpServer, HttpServerRequest, HttpServerResponse } from "effect/http"
 import { it } from "../../core/test/lib/effect"
 import { ServerProcess } from "../src/process"
@@ -53,6 +54,19 @@ it.live("authenticates API requests behind the frontend transform while allowing
     expect(status.status).toBe(200)
     expect(status.headers.get("access-control-allow-origin")).toBe("http://localhost:3000")
     expect(yield* Effect.promise(() => status.json())).toMatchObject({ version: "test-version" })
+
+    const legacy = yield* Effect.promise(() =>
+      fetch(new URL("/api/status", HttpServer.formatAddress(server.address)), {
+        headers: { authorization: `Basic ${btoa("opencode:secret")}` },
+      }),
+    )
+    expect(legacy.status).toBe(200)
+    expect(yield* Effect.promise(() => legacy.json())).toMatchObject({ version: "test-version" })
+    const legacyDenied = yield* Effect.promise(() =>
+      fetch(new URL("/api/status", HttpServer.formatAddress(server.address))),
+    )
+    expect(legacyDenied.status).toBe(401)
+    yield* Effect.promise(() => legacyDenied.arrayBuffer())
 
     yield* Effect.forEach(
       ["http://192.168.1.10:3001", "https://example.com", "https://untrusted.example.com"],
@@ -257,5 +271,59 @@ it.live("server info lists remote URLs alongside local addresses while they are 
     expect((yield* info()).urls).toEqual([base, "https://example.opentunnel.xyz"])
     remote.urls = []
     expect((yield* info()).urls).toEqual([base])
+  }),
+)
+
+function rawHttpStatus(port: number, rawTarget: string, extraHeaders = "") {
+  return new Promise<number>((resolve, reject) => {
+    const socket = createConnection({ host: "127.0.0.1", port })
+    let data = ""
+    socket.on("connect", () => {
+      socket.write(`GET ${rawTarget} HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\n${extraHeaders}Connection: close\r\n\r\n`)
+    })
+    socket.on("data", (chunk) => {
+      data += chunk.toString("utf8")
+    })
+    socket.on("end", () => {
+      const match = /^HTTP\/1\.1 (\d{3})/.exec(data)
+      if (!match) return reject(new Error(`Unexpected HTTP response: ${JSON.stringify(data.slice(0, 200))}`))
+      resolve(Number(match[1]))
+    })
+    socket.on("error", reject)
+  })
+}
+
+it.live("rejects raw path-traversal ticket smuggling, //api cross-site bypass, and malformed //host URLs cleanly", () =>
+  Effect.gen(function* () {
+    const server = yield* ServerProcess.start<never, never>({
+      hostname: "127.0.0.1",
+      port: 0,
+      password: "secret",
+      database: { path: ":memory:" },
+    })
+    const port = Number(new URL(HttpServer.formatAddress(server.address)).port)
+    const auth = `Authorization: Basic ${btoa("opencode:secret")}\r\n`
+
+    expect(
+      yield* Effect.promise(() =>
+        rawHttpStatus(port, "/api/experimental/machine/file/read;path=gpu%3A%2Fetc%2Fpasswd&a=/../read?ticket=1"),
+      ),
+    ).toBe(401)
+    expect(
+      yield* Effect.promise(() =>
+        rawHttpStatus(port, "/x/%2e%2e/api/experimental/machine/file/read?path=gpu%3A%2Fetc%2Fpasswd&ticket=1"),
+      ),
+    ).toBe(401)
+    expect(yield* Effect.promise(() => rawHttpStatus(port, "//a:b/api/info"))).toBe(401)
+    expect(yield* Effect.promise(() => rawHttpStatus(port, "//a:b/api/info", auth))).toBe(404)
+    expect(
+      yield* Effect.promise(() =>
+        rawHttpStatus(
+          port,
+          "//api/info",
+          `${auth}Sec-Fetch-Site: cross-site\r\nSec-Fetch-Mode: navigate\r\n`,
+        ),
+      ),
+    ).toBe(403)
   }),
 )

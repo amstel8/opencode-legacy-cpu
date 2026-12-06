@@ -27,6 +27,14 @@ if [ ! -d "$root/packages/cli/node_modules/@opentui/core" ]; then
   exit 1
 fi
 
+# The npm FFF binary targets macOS 13; replace it with the matching legacy build.
+fff_library=$("$BUN_BIN" -e 'const p=require("node:path");const f=Bun.resolveSync("@ff-labs/fff-bun",process.argv[1]);console.log(Bun.resolveSync("@ff-labs/fff-bin-darwin-x64/libfff_c.dylib",p.dirname(f)))' "$root/packages/core")
+fff_minos=$(otool -l "$fff_library" | awk '$1 == "minos" {print $2; exit}')
+case "$fff_minos" in
+  10.*|11.*|12.*) ;;
+  *) echo "FFF requires macOS $fff_minos; build its legacy variant as described in NON_AVX.md" >&2; exit 1 ;;
+esac
+
 scratch=$(mktemp -d "${TMPDIR:-/tmp}/opencode-build.XXXXXX")
 trap 'rm -rf "$scratch"' EXIT HUP INT TERM
 mkdir -p "$scratch/bin" "$scratch/home" "$scratch/data" "$scratch/cache" "$scratch/config"
